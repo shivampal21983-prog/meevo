@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MEEVO - Video Chat</title>
+<script src="/socket.io/socket.io.js"></script>
+
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#100d20;color:white;font-family:Arial;text-align:center;padding:20px}
+h1{color:#b58cff;font-size:40px}
+h2{color:#c9aaff}
+p{color:#d0c5e5}
+.panel{max-width:420px;margin:30px auto;background:#211a35;padding:25px;border-radius:16px}
+input{width:100%;padding:13px;margin:9px 0;border:1px solid #7654a8;border-radius:8px;background:#120e20;color:white;font-size:16px}
+button{padding:13px 20px;margin:7px;border:0;border-radius:9px;background:#8b5cf6;color:white;font-size:15px;font-weight:bold;cursor:pointer}
+button:disabled{opacity:.5}
+.videos{display:flex;gap:15px;justify-content:center;flex-wrap:wrap;margin:25px auto}
+video{width:min(100%,420px);height:260px;background:#241d38;border:2px solid #8b5cf6;border-radius:15px;object-fit:cover}
+.hidden{display:none}
+#status{color:#d7c4ff;margin:20px}
+</style>
+</head>
+
+<body>
+<h1>MEEVO</h1>
+<p>Meet. Connect. Talk.</p>
+
+<div id="authPanel" class="panel">
+<h2 id="authTitle">Create Account</h2>
+<input id="username" placeholder="Username" autocomplete="username">
+<input id="password" type="password" placeholder="Password (minimum 8 characters)" autocomplete="new-password">
+<button id="authBtn" onclick="authenticate()">SIGN UP</button>
+<p id="authMessage"></p>
+<p>
+<span id="switchText">Already have an account?</span>
+<button onclick="switchAuth()" id="switchBtn">LOGIN</button>
+</p>
+</div>
+
+<div id="chatPanel" class="hidden">
+<h2>Welcome, <span id="displayName"></span>!</h2>
+
+<div class="videos">
+<div>
+<p>You</p>
+<video id="localVideo" autoplay muted playsinline></video>
+</div>
+<div>
+<p>Partner</p>
+<video id="remoteVideo" autoplay playsinline></video>
+</div>
+</div>
+
+<button id="startBtn" onclick="startChat()">START VIDEO CHAT</button>
+<button id="nextBtn" onclick="findPartner()" disabled>NEXT</button>
+<button id="micBtn" onclick="toggleMic()" disabled>MIC ON/OFF</button>
+<button id="cameraBtn" onclick="toggleCamera()" disabled>CAMERA ON/OFF</button>
+<button onclick="logout()">LOGOUT</button>
+<p id="status">Welcome to MEEVO!</p>
+<div id="textChat" style="margin-top:20px;padding:12px;border:1px solid #555;border-radius:10px;">
+<h3>LIVE TEXT CHAT</h3>
+<div id="messages" style="height:180px;overflow-y:auto;background:#111;padding:10px;margin-bottom:10px;"></div>
+<input id="messageInput" type="text" maxlength="500" placeholder="Type your message..." style="width:70%;padding:10px;">
+<button id="sendMessageBtn" onclick="sendMessage()">SEND</button>
+</div>
+</div>
+
+<script>
+let isSignup = true;
+let socket = null;
+let localStream = null;
+let peer = null;
+let pendingCandidates = [];
+let micOn = true;
+let cameraOn = true;
+
+const servers = {
+ iceServers:[{urls:"stun:stun.l.google.com:19302"}]
+};
+
+function switchAuth(){
+ isSignup = !isSignup;
+ document.getElementById("authTitle").textContent = isSignup ? "Create Account" : "Login";
+ document.getElementById("authBtn").textContent = isSignup ? "SIGN UP" : "LOGIN";
+ document.getElementById("switchText").textContent = isSignup ? "Already have an account?" : "New to MEEVO?";
+ document.getElementById("switchBtn").textContent = isSignup ? "LOGIN" : "SIGN UP";
+ document.getElementById("password").autocomplete = isSignup ? "new-password" : "current-password";
+ document.getElementById("authMessage").textContent = "";
+}
+
+async function authenticate(){
+ const username = document.getElementById("username").value.trim();
+ const password = document.getElementById("password").value;
+ const message = document.getElementById("authMessage");
+
+ if(!username || !password){
+  message.textContent = "Enter username and password.";
+  return;
+ }
+
+ message.textContent = "Please wait...";
+
+ try{
+  const response = await fetch(isSignup ? "/api/signup" : "/api/login",{
+   method:"POST",
+   headers:{"Content-Type":"application/json"},
+   credentials:"same-origin",
+   body:JSON.stringify({username,password})
+  });
+
+  const data = await response.json();
+
+  if(!response.ok){
+   message.textContent = data.message || "Something went wrong.";
+   return;
+  }
+
+  showChat(data.username);
+ }catch(error){
+  message.textContent = "Connection error. Try again.";
+ }
+}
+
+function showChat(username){
+ document.getElementById("authPanel").classList.add("hidden");
+ document.getElementById("chatPanel").classList.remove("hidden");
+ document.getElementById("displayName").textContent = username;
+
+ socket = io();
+
+ socket.on("connect",()=>{
+  document.getElementById("status").textContent = "Connected to MEEVO server.";
+ });
+
+ socket.on("connect_error",()=>{
+  document.getElementById("status").textContent = "Server connection failed. Please login again.";
+ });
+
+ socket.on("waiting",()=>{
+  document.getElementById("status").textContent = "Waiting for another person...";
+ });
+
+ socket.on("matched",async data=>{
+  document.getElementById("status").textContent = "Partner found! Connecting...";
+  createPeer();
+
+  if(data.initiator){
+   const offer = await peer.createOffer();
+   await peer.setLocalDescription(offer);
+   socket.emit("offer",offer);
+  }
+ });
+
+ socket.on("offer",async offer=>{
+  if(!peer) createPeer();
+  await peer.setRemoteDescription(offer);
+  await addPendingCandidates();
+
+  const answer = await peer.createAnswer();
+  await peer.setLocalDescription(answer);
+  socket.emit("answer",answer);
+ });
+
+ socket.on("answer",async answer=>{
+  if(!peer) return;
+  await peer.setRemoteDescription(answer);
+  await addPendingCandidates();
+ });
+
+ socket.on("ice-candidate",async candidate=>{
+  if(!peer || !peer.remoteDescription){
+   pendingCandidates.push(candidate);
+   return;
+  }
+  try{
+   await peer.addIceCandidate(candidate);
+  }catch(error){
+   console.error(error);
+  }
+ });
+
+ socket.on("chat-message",message=>{
+  const box = document.getElementById("messages");
+  const item = document.createElement("p");
+  item.textContent = "Partner: " + message;
+  box.appendChild(item);
+  box.scrollTop = box.scrollHeight;
+ });
+
+ socket.on("partner-left",()=>{
+  if(peer) peer.close();
+  peer = null;
+  document.getElementById("remoteVideo").srcObject = null;
+  document.getElementById("status").textContent = "Partner left. Press NEXT to search again.";
+ });
+}
+
+function sendMessage(){
+ const input = document.getElementById("messageInput");
+ const message = input.value.trim();
+
+ if(!message) return;
+
+ if(!socket || !socket.connected){
+  document.getElementById("status").textContent = "Server not connected.";
+  return;
+ }
+
+ socket.emit("chat-message",message);
+
+ const box = document.getElementById("messages");
+ const item = document.createElement("p");
+ item.textContent = "You: " + message;
+ box.appendChild(item);
+ box.scrollTop = box.scrollHeight;
+
+ input.value = "";
+}
+
+async function addPendingCandidates(){
+ for(const candidate of pendingCandidates){
+  await peer.addIceCandidate(candidate);
+ }
+ pendingCandidates = [];
+}
+
+async function startChat(){
+ try{
+  localStream = await navigator.mediaDevices.getUserMedia({
+   video:true,
+   audio:true
+  });
+
+  document.getElementById("localVideo").srcObject = localStream;
+  document.getElementById("startBtn").disabled = true;
+  document.getElementById("nextBtn").disabled = false;
+  document.getElementById("micBtn").disabled = false;
+  document.getElementById("cameraBtn").disabled = false;
+
+  findPartner();
+ }catch(error){
+  document.getElementById("status").textContent = "Camera error: " + error.message;
+ }
+}
+
+function createPeer(){
+ peer = new RTCPeerConnection(servers);
+ pendingCandidates = [];
+
+ localStream.getTracks().forEach(track=>{
+  peer.addTrack(track,localStream);
+ });
+
+ peer.ontrack = event=>{
+  document.getElementById("remoteVideo").srcObject = event.streams[0];
+ };
+
+ peer.onicecandidate = event=>{
+  if(event.candidate && socket){
+   socket.emit("ice-candidate",event.candidate);
+  }
+ };
+}
+
+function findPartner(){
+ if(!socket || !socket.connected){
+  document.getElementById("status").textContent = "Server not connected. Please wait.";
+  return;
+ }
+
+ if(peer){
+  peer.close();
+  peer = null;
+ }
+
+ document.getElementById("remoteVideo").srcObject = null;
+ pendingCandidates = [];
+ document.getElementById("status").textContent = "Searching for a partner...";
+ socket.emit("find-partner");
+}
+
+function toggleMic(){
+ micOn = !micOn;
+ localStream.getAudioTracks().forEach(track=>track.enabled=micOn);
+ document.getElementById("micBtn").textContent = micOn ? "MIC ON/OFF" : "MIC MUTED";
+}
+
+function toggleCamera(){
+ cameraOn = !cameraOn;
+ localStream.getVideoTracks().forEach(track=>track.enabled=cameraOn);
+ document.getElementById("cameraBtn").textContent = cameraOn ? "CAMERA ON/OFF" : "CAMERA OFF";
+}
+
+async function logout(){
+ if(socket) socket.disconnect();
+ if(peer) peer.close();
+ if(localStream) localStream.getTracks().forEach(track=>track.stop());
+
+ await fetch("/api/logout",{
+  method:"POST",
+  credentials:"same-origin"
+ });
+
+ location.reload();
+}
+
+async function checkLogin(){
+ try{
+  const response = await fetch("/api/me",{credentials:"same-origin"});
+  if(response.ok){
+   const data = await response.json();
+   showChat(data.username);
+  }
+ }catch(error){
+  console.log(error);
+ }
+}
+
+checkLogin();
+</script>
+</body>
+</html>

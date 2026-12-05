@@ -1,0 +1,86 @@
+const express = require("express");
+const https = require("https");
+const fs = require("fs");
+const path = require("path");
+const { Server } = require("socket.io");
+
+const app = express();
+
+const server = https.createServer({
+    key: fs.readFileSync(path.join(__dirname, "meevo-key.pem")),
+    cert: fs.readFileSync(path.join(__dirname, "meevo-cert.pem"))
+}, app);
+
+const io = new Server(server);
+
+app.use(express.static(path.join(__dirname, "public")));
+
+let waitingUsers = [];
+let partners = {};
+
+function removeUser(socket) {
+    waitingUsers = waitingUsers.filter(id => id !== socket.id);
+
+    const partnerId = partners[socket.id];
+
+    if (partnerId) {
+        io.to(partnerId).emit("partner-left");
+        delete partners[partnerId];
+        delete partners[socket.id];
+    }
+}
+
+function findPartner(socket) {
+    removeUser(socket);
+
+    const partnerId = waitingUsers.shift();
+
+    if (!partnerId || !io.sockets.sockets.has(partnerId)) {
+        waitingUsers.push(socket.id);
+        socket.emit("waiting");
+        return;
+    }
+
+    partners[socket.id] = partnerId;
+    partners[partnerId] = socket.id;
+
+    io.to(socket.id).emit("matched", { initiator: true });
+    io.to(partnerId).emit("matched", { initiator: false });
+}
+
+io.on("connection", (socket) => {
+    console.log("MEEVO connected:", socket.id);
+
+    socket.on("find-partner", () => {
+        findPartner(socket);
+    });
+
+    socket.on("offer", data => {
+        const partner = partners[socket.id];
+        if (partner) io.to(partner).emit("offer", data);
+    });
+
+    socket.on("answer", data => {
+        const partner = partners[socket.id];
+        if (partner) io.to(partner).emit("answer", data);
+    });
+
+    socket.on("ice-candidate", data => {
+        const partner = partners[socket.id];
+        if (partner) io.to(partner).emit("ice-candidate", data);
+    });
+
+    socket.on("next", () => {
+        removeUser(socket);
+        findPartner(socket);
+    });
+
+    socket.on("disconnect", () => {
+        removeUser(socket);
+        console.log("MEEVO disconnected:", socket.id);
+    });
+});
+
+server.listen(3000, "0.0.0.0", () => {
+    console.log("MEEVO HTTPS running on port 3000");
+});

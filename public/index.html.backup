@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MEEVO | Meet Someone New</title>
+
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+
+body{
+background:#090914;
+color:#fff;
+font-family:Arial,sans-serif;
+min-height:100vh;
+}
+
+header{
+height:76px;
+padding:0 7%;
+display:flex;
+align-items:center;
+justify-content:space-between;
+border-bottom:1px solid #242238;
+background:#100f20;
+}
+
+.logo{
+font-size:30px;
+font-weight:900;
+letter-spacing:3px;
+background:linear-gradient(90deg,#c084fc,#818cf8);
+-webkit-background-clip:text;
+color:transparent;
+}
+
+.online{
+color:#a5f3c5;
+font-size:13px;
+}
+
+.hero{
+text-align:center;
+padding:45px 15px 25px;
+}
+
+.hero h1{
+font-size:clamp(30px,5vw,48px);
+margin-bottom:13px;
+}
+
+.hero h1 span{color:#b58aff}
+
+.hero p{color:#aaa8c0;font-size:15px}
+
+.container{
+max-width:1100px;
+margin:auto;
+padding:20px;
+}
+
+.videos{
+display:grid;
+grid-template-columns:1fr 1fr;
+gap:20px;
+}
+
+.video-card{
+background:#171629;
+border:1px solid #37304e;
+border-radius:22px;
+padding:10px;
+overflow:hidden;
+box-shadow:0 10px 40px #0005;
+}
+
+.video-card video{
+width:100%;
+height:310px;
+object-fit:cover;
+background:#080811;
+border-radius:15px;
+}
+
+.video-label{
+padding:14px 8px 7px;
+display:flex;
+justify-content:space-between;
+font-size:14px;
+}
+
+.video-label span:last-child{color:#b58aff}
+
+.controls{
+display:flex;
+justify-content:center;
+gap:12px;
+margin:30px 0 20px;
+flex-wrap:wrap;
+}
+
+button{
+border:0;
+border-radius:13px;
+padding:15px 22px;
+font-size:14px;
+font-weight:bold;
+cursor:pointer;
+color:white;
+}
+
+.start{
+background:linear-gradient(100deg,#9333ea,#6366f1);
+min-width:190px;
+box-shadow:0 5px 25px #8b5cf655;
+}
+
+.control{
+background:#24223a;
+border:1px solid #45405d;
+}
+
+button:hover{filter:brightness(1.2)}
+
+#status{
+text-align:center;
+color:#bba8e8;
+font-size:14px;
+margin:15px;
+}
+
+footer{
+text-align:center;
+padding:25px;
+color:#77738c;
+font-size:12px;
+}
+
+@media(max-width:650px){
+header{padding:0 20px;height:65px}
+.videos{grid-template-columns:1fr}
+.video-card video{height:240px}
+.hero{padding-top:35px}
+.container{padding:12px}
+}
+</style>
+</head>
+
+<body>
+
+<header>
+<div class="logo">MEEVO</div>
+<div class="online">● READY TO CONNECT</div>
+</header>
+
+<section class="hero">
+<h1>Meet Someone <span>New.</span></h1>
+<p>Real people. Real conversations. One click away.</p>
+</section>
+
+<main class="container">
+
+<div class="videos">
+
+<div class="video-card">
+<video id="local" autoplay muted playsinline></video>
+<div class="video-label">
+<span>YOUR CAMERA</span>
+<span>● YOU</span>
+</div>
+</div>
+
+<div class="video-card">
+<video id="remote" autoplay playsinline></video>
+<div class="video-label">
+<span>STRANGER</span>
+<span>● WAITING</span>
+</div>
+</div>
+
+</div>
+
+<div class="controls">
+<button class="start" onclick="startCamera()">
+START VIDEO CHAT
+</button>
+
+<button class="control" onclick="toggleMic()">
+🎤 MIC
+</button>
+
+<button class="control" onclick="toggleCamera()">
+📷 CAMERA
+</button>
+</div>
+
+<div id="status">Welcome to MEEVO ❤️</div>
+
+</main>
+
+<footer>
+MEEVO © 2026 | Meet • Connect • Discover
+</footer>
+
+<script>
+let stream=null;
+let micOn=true;
+let cameraOn=true;
+
+async function startCamera(){
+try{
+if(!stream){
+stream=await navigator.mediaDevices.getUserMedia({
+video:true,audio:true
+});
+document.getElementById("local").srcObject=stream;
+}
+document.getElementById("status").innerText=
+"Camera and microphone connected!";
+}catch(error){
+document.getElementById("status").innerText=
+"Camera error: "+error.message;
+}
+}
+
+function toggleMic(){
+if(!stream)return startCamera();
+micOn=!micOn;
+stream.getAudioTracks().forEach(t=>t.enabled=micOn);
+document.getElementById("status").innerText=
+micOn?"Microphone ON":"Microphone OFF";
+}
+
+function toggleCamera(){
+if(!stream)return startCamera();
+cameraOn=!cameraOn;
+stream.getVideoTracks().forEach(t=>t.enabled=cameraOn);
+document.getElementById("status").innerText=
+cameraOn?"Camera ON":"Camera OFF";
+}
+</script>
+
+</body>
+</html>
