@@ -9,11 +9,17 @@ const { Server } = require("socket.io");
 
 const app = express();
 
-const server = https.createServer({
-    key: fs.readFileSync(path.join(__dirname, "meevo-key.pem")),
-    cert: fs.readFileSync(path.join(__dirname, "meevo-cert.pem"))
-}, app);
+let server;
 
+if (process.env.RENDER) {
+    const http = require("http");
+    server = http.createServer(app);
+} else {
+    server = https.createServer({
+        key: fs.readFileSync(path.join(__dirname, "meevo-key.pem")),
+        cert: fs.readFileSync(path.join(__dirname, "meevo-cert.pem"))
+    }, app);
+}
 const io = new Server(server);
 
 app.use(express.json());
@@ -24,7 +30,7 @@ const sessionMiddleware = session({
     saveUninitialized: false,
     cookie: {
         httpOnly: true,
-        secure: true,
+        secure: process.env.RENDER ? "auto" : true,
         sameSite: "lax",
         maxAge: 24 * 60 * 60 * 1000
     }
@@ -277,6 +283,9 @@ broadcastOnlineUsers();
     });
 });
 
-server.listen(3000, "0.0.0.0", () => {
-    console.log("MEEVO HTTPS running on port 3000");
+const PORT = process.env.PORT || 3000;
+
+server.listen(PORT, "0.0.0.0", () => {
+    console.log(MEEVO running on port ${PORT});
+
 });
